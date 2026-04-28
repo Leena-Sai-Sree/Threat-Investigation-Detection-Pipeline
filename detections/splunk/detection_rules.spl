@@ -1,0 +1,189 @@
+# ============================================================
+# Splunk SPL Detection Rules
+# Threat Investigation & Detection Pipeline
+# ============================================================
+# Index assumptions: network traffic in index=network_traffic
+# Zeek/Bro conn logs forwarded via Splunk Universal Forwarder
+# Adjust index/sourcetype per your environment
+# ============================================================
+
+
+# ── Rule 1: C2 Beaconing Detection ──────────────────────────────────────────
+# Detects hosts making highly regular outbound connections (low std dev)
+# Threshold: std < 5s, min 6 connections in 1h window
+
+index=network_traffic sourcetype="zeek_conn" dest_port IN (80,443,8080,8443)
+    NOT dest_ip IN ("10.0.0.0/8","192.168.0.0/16","172.16.0.0/12")
+| bin _time span=1h
+| stats
+    count                       as conn_count,
+    avg(duration)               as avg_duration,
+    stdev(duration)             as stdev_duration,
+    list(dest_ip)               as dest_ips,
+    dc(dest_ip)                 as unique_dests,
+    first(_time)                as first_seen,
+    last(_time)                 as last_seen
+    by src_ip, dest_ip, dest_port, _time
+| where conn_count >= 6 AND stdev_duration < 5
+| eval beacon_score = round((6 - stdev_duration) / 6 * 100, 1)
+| eval severity = case(
+    stdev_duration < 1.0, "CRITICAL",
+    stdev_duration < 3.0, "HIGH",
+    stdev_duration < 5.0, "MEDIUM",
+    1==1, "LOW"
+  )
+| table first_seen last_seen src_ip dest_ip dest_port conn_count stdev_duration beacon_score severity
+| sort -beacon_score
+
+
+# ── Rule 2: DGA Domain Detection (High-Entropy DNS) ──────────────────────────
+# Uses Splunk's entropy function to flag algorithmically-generated domains
+# Entropy > 3.8 on the subdomain label indicates likely DGA
+
+index=network_traffic sourcetype="zeek_dns"
+    NOT query IN ("*.microsoft.com","*.google.com","*.amazonaws.com","*.cloudfront.net",
+                  "*.akamai.net","*.office365.com","*.windows.com","*.apple.com")
+| eval domain_parts = split(query, ".")
+| eval subdomain = mvindex(domain_parts, 0)
+| eval label_len = len(subdomain)
+| eval entropy = -sum(
+    foreach subdomain_char IN [split(subdomain,"")]
+    (case(
+        len(subdomain_char) > 0,
+        (len(mvfilter(match(split(subdomain,""), subdomain_char))) / label_len)
+        * log((len(mvfilter(match(split(subdomain,""), subdomain_char))) / label_len), 2) * -1,
+        1==1, 0
+    ))
+  )
+| where label_len > 8 AND entropy > 3.8
+| stats
+    count               as query_count,
+    values(query)       as queried_domains,
+    dc(query)           as unique_domains,
+    avg(entropy)        as avg_entropy
+    by src_ip
+| where query_count > 3
+| eval severity = if(avg_entropy > 4.5, "HIGH", "MEDIUM")
+| table src_ip query_count unique_domains avg_entropy queried_domains severity
+| sort -avg_entropy
+
+
+# ── Rule 3: Known Bad Domain Lookup ─────────────────────────────────────────
+# Cross-references DNS queries against a threat intel lookup table
+# Requires: | inputlookup threat_intel_domains.csv loaded as lookup
+
+index=network_traffic sourcetype="zeek_dns"
+| lookup threat_intel_domains.csv domain AS query OUTPUT category confidence last_seen_ioc
+| where isnotnull(category)
+| stats
+    count               as hit_count,
+    values(query)       as domains_queried,
+    first(_time)        as first_seen
+    by src_ip, category, confidence
+| eval severity = case(
+    confidence >= 90, "CRITICAL",
+    confidence >= 70, "HIGH",
+    confidence >= 50, "MEDIUM",
+    1==1, "LOW"
+  )
+| table first_seen src_ip domains_queried category confidence hit_count severity
+| sort -confidence
+
+
+# ── Rule 4: Suspicious Port Outbound ────────────────────────────────────────
+# Flags outbound connections to known RAT/C2/shell ports
+
+index=network_traffic sourcetype="zeek_conn"
+    dest_port IN (4444, 1337, 31337, 8080, 9001, 9002, 4545, 6667, 6697)
+    NOT src_ip IN ("10.10.99.0/24")   /* exclude pentest subnet */
+| stats
+    count               as conn_count,
+    values(dest_port)   as ports_used,
+    dc(dest_ip)         as unique_dests,
+    sum(bytes_recv)     as total_bytes_in,
+    sum(bytes_sent)     as total_bytes_out
+    by src_ip
+| eval severity = case(
+    dest_port IN (4444,31337), "CRITICAL",
+    dest_port IN (1337,9001,9002), "HIGH",
+    1==1, "MEDIUM"
+  )
+| table src_ip ports_used conn_count unique_dests total_bytes_out total_bytes_in severity
+| sort -conn_count
+
+
+# ── Rule 5: Long Duration Outbound Connections (Tunnel Detection) ─────────────
+# Flags persistent TCP sessions > 5 minutes to external IPs
+
+index=network_traffic sourcetype="zeek_conn"
+    proto=tcp
+    NOT dest_ip IN ("10.0.0.0/8","192.168.0.0/16","172.16.0.0/12")
+| eval duration_min = round(duration / 60, 2)
+| where duration_min >= 5
+| stats
+    count               as session_count,
+    max(duration_min)   as max_duration_min,
+    avg(duration_min)   as avg_duration_min,
+    sum(bytes_sent)     as total_out_bytes,
+    sum(bytes_recv)     as total_in_bytes,
+    values(dest_port)   as ports
+    by src_ip, dest_ip
+| eval bytes_ratio = round(total_in_bytes / (total_out_bytes + 1), 2)
+| eval severity = case(
+    max_duration_min > 60, "HIGH",
+    max_duration_min > 30, "MEDIUM",
+    1==1, "LOW"
+  )
+| table src_ip dest_ip ports session_count max_duration_min total_out_bytes total_in_bytes bytes_ratio severity
+| sort -max_duration_min
+
+
+# ── Rule 6: Beaconing — Splunk MLTK Approach ────────────────────────────────
+# Requires Machine Learning Toolkit app
+# Uses DBSCAN clustering on inter-arrival times to find periodic signals
+
+index=network_traffic sourcetype="zeek_conn"
+    NOT dest_ip IN ("10.0.0.0/8","192.168.0.0/16","172.16.0.0/12")
+| sort 0 src_ip, dest_ip, _time
+| streamstats current=f last(_time) AS prev_time by src_ip, dest_ip, dest_port
+| eval delta_seconds = _time - prev_time
+| where isnotnull(delta_seconds) AND delta_seconds > 0
+| fit DBSCAN delta_seconds eps=10 min_samples=5 into beacon_clusters
+| where cluster != -1
+| stats
+    avg(delta_seconds)  as avg_interval,
+    stdev(delta_seconds) as std_interval,
+    count               as point_count,
+    dc(cluster)         as cluster_count
+    by src_ip, dest_ip, dest_port
+| where std_interval < 10 AND point_count >= 5
+| sort -point_count
+
+
+# ── Rule 7: Data Exfiltration — Volume Anomaly ──────────────────────────────
+# Flags hosts sending abnormally large volumes outbound vs their baseline
+
+index=network_traffic sourcetype="zeek_conn"
+    NOT dest_ip IN ("10.0.0.0/8","192.168.0.0/16","172.16.0.0/12")
+| bin _time span=1h
+| stats sum(bytes_sent) as hourly_out by src_ip, _time
+| streamstats window=24 avg(hourly_out) as baseline_out stdev(hourly_out) as stdev_out by src_ip
+| eval z_score = (hourly_out - baseline_out) / (stdev_out + 1)
+| where z_score > 3 AND hourly_out > 10000000  /* 10MB minimum to reduce noise */
+| eval severity = case(
+    z_score > 6, "CRITICAL",
+    z_score > 4, "HIGH",
+    1==1, "MEDIUM"
+  )
+| table _time src_ip hourly_out baseline_out z_score severity
+| sort -z_score
+
+
+# ── Lookup Table: threat_intel_domains.csv (example rows) ───────────────────
+# Load with: | inputlookup threat_intel_domains.csv
+# domain,category,confidence,last_seen_ioc
+# update-service.net,C2,95,2024-01-10
+# cdn-delivery.xyz,C2,88,2024-01-08
+# analytics-ping.io,Malware,75,2024-01-05
+# telemetry-check.com,Phishing,70,2024-01-09
+# security-update.cc,C2,92,2024-01-11

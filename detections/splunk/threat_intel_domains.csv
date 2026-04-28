@@ -1,0 +1,6 @@
+domain,category,confidence,last_seen_ioc,threat_actor,malware_family
+update-service.net,C2,95,2024-01-10,APT29,CobaltStrike
+cdn-delivery.xyz,C2,88,2024-01-08,Unknown,Havoc
+analytics-ping.io,Malware,75,2024-01-05,TA505,AsyncRAT
+telemetry-check.com,Phishing,70,2024-01-09,Unknown,QakBot
+security-update.cc,C2,92,2024-01-11,Lazarus,Sliver
