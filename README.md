@@ -23,13 +23,13 @@ The pipeline covers:
 
 ## Problem Statement
 
-> **Given raw network traffic logs, can we reliably detect command-and-control activity, identify compromised hosts, and reconstruct the attacker's timeline — automatically, before a human analyst reviews a single packet?**
+> **Given raw network traffic logs, can we reliably detect command-and-control activity, identify compromised hosts, and reconstruct the attacker's timeline - automatically, before a human analyst reviews a single packet?**
 
 Modern threats rely on:
-- **Beaconing implants** — periodic callbacks with low jitter to evade behavioral detection
-- **DGA** (Domain Generation Algorithms) — high-entropy domains that defeat static blocklists
-- **Long-duration tunnels** — persistent TCP sessions masquerading as normal HTTPS traffic
-- **Known-bad infrastructure** — C2 IPs and domains tied to active threat actor campaigns
+- **Beaconing implants** - periodic callbacks with low jitter to evade behavioral detection
+- **DGA** (Domain Generation Algorithms) - high-entropy domains that defeat static blocklists
+- **Long-duration tunnels** - persistent TCP sessions masquerading as normal HTTPS traffic
+- **Known-bad infrastructure** - C2 IPs and domains tied to active threat actor campaigns
 
 ---
 
@@ -71,7 +71,7 @@ threat-detection-pipeline/
 
 ## Methodology
 
-### Step 1 — Traffic Generation
+### Step 1 - Traffic Generation
 
 Generated a realistic synthetic network dataset using `scripts/generate_traffic.py`, simulating compromised internal hosts with distinct C2 behaviors:
 
@@ -79,14 +79,14 @@ Generated a realistic synthetic network dataset using `scripts/generate_traffic.
 |----------------|-------------------------------------------------|--------------------|------|
 | `10.10.1.50`   | Cobalt Strike-style beacon (60s ±0.4s jitter)  | `185.220.101.42`   | 443  |
 | `10.10.1.50`   | Reverse HTTPS tunnel (3194s duration)           | `185.220.101.42`   | 443  |
-| `10.10.1.50`   | DGA domain queries (entropy 3.8–4.1)            | —                  | —    |
+| `10.10.1.50`   | DGA domain queries (entropy 3.8–4.1)            | -                  | -    |
 | `10.10.2.77`   | Slower beacon (120s ±0.71s jitter)              | `194.165.16.5`     | 8080 |
-| `10.10.2.77`   | Known-bad domain lookups                        | —                  | —    |
+| `10.10.2.77`   | Known-bad domain lookups                        | -                  | -    |
 | `10.10.3.200`  | Suspicious port outbound (4444, 1337)           | `52.88.14.66`      | 4444 |
 
 ---
 
-### Step 2 — Detection Modules
+### Step 2 - Detection Modules
 
 Four independent detection engines run against the ingested logs:
 
@@ -99,15 +99,15 @@ Four independent detection engines run against the ingested logs:
 
 ---
 
-### Step 3 — IOC Extraction
+### Step 3 - IOC Extraction
 
 All confirmed findings are post-processed into a clean IOC set:
-- **49 malicious external IPs** — ready for firewall block list or SIEM watchlist
-- **7 suspicious domains** — including DGA-generated and known-bad C2 domains
+- **49 malicious external IPs** - ready for firewall block list or SIEM watchlist
+- **7 suspicious domains** - including DGA-generated and known-bad C2 domains
 
 ---
 
-### Step 4 — Splunk Detection Rules
+### Step 4 - Splunk Detection Rules
 
 Seven production-ready SPL rules replicate the Python detectors in a real-time SIEM context:
 
@@ -141,7 +141,7 @@ Seven production-ready SPL rules replicate the Python detectors in a real-time S
 
 ## Screenshots
 
-### Detection Output — C2 Beaconing & Threat Analysis
+### Detection Output - C2 Beaconing & Threat Analysis
 ![C2 Beaconing and Threat Detection Results](screenshots/C2-beaconing-and-threat-detection-results_png.png)
 
 *358 connections and 173 DNS records analyzed. Pipeline detected beaconing (120.07s avg interval, 0.71s std-dev), a 3194-second persistent tunnel, and flagged 77 total findings across 4 detection modules.*
@@ -151,11 +151,11 @@ Seven production-ready SPL rules replicate the Python detectors in a real-time S
 ### High Severity Threat Detections
 ![High Severity Threat Detections](screenshots/High-severity-threat-detections_png.png)
 
-*68 SUSPICIOUS_PORT events flagged across multiple internal hosts. 3 CRITICAL KNOWN_BAD_DOMAIN hits on `10.10.2.77` contacting `update-service.net`, `cdn-delivery.xyz`, and `analytics-ping.io` — all tied to active C2 infrastructure.*
+*68 SUSPICIOUS_PORT events flagged across multiple internal hosts. 3 CRITICAL KNOWN_BAD_DOMAIN hits on `10.10.2.77` contacting `update-service.net`, `cdn-delivery.xyz`, and `analytics-ping.io` - all tied to active C2 infrastructure.*
 
 ---
 
-### Extracted Threat Intelligence — IOCs
+### Extracted Threat Intelligence - IOCs
 ![Extracted Threat Intelligence IOCs](screenshots/extracted-threat-intelligence-iocs_png.png)
 
 *49 malicious IPs and 7 suspicious domains extracted. Domains include DGA-generated FQDNs (`3ukqpxnsaviqjh0yy.info`, `mlw15y05bck78hnpd.biz`) and known-bad C2 domains (`update-service.net`, `cdn-delivery.xyz`).*
@@ -165,7 +165,7 @@ Seven production-ready SPL rules replicate the Python detectors in a real-time S
 ### Structured Detection Findings Dataset
 ![Detection Findings Dataset](screenshots/detection-findings-dataset_png.png)
 
-*`findings.csv` structured output — each row contains detection type, source IP, destination IP, port, severity, and timing metadata. Ready for SIEM import or threat intel enrichment.*
+*`findings.csv` structured output - each row contains detection type, source IP, destination IP, port, severity, and timing metadata. Ready for SIEM import or threat intel enrichment.*
 
 ---
 
@@ -178,11 +178,11 @@ Seven production-ready SPL rules replicate the Python detectors in a real-time S
 
 ## Key Findings
 
-**Beaconing confirmed:** Host `10.10.2.77` exhibits automated callback behavior with an average inter-arrival time of **120.07 seconds and only 0.71s jitter** — consistent with a Cobalt Strike or Sliver implant operating in default sleep mode.
+**Beaconing confirmed:** Host `10.10.2.77` exhibits automated callback behavior with an average inter-arrival time of **120.07 seconds and only 0.71s jitter** - consistent with a Cobalt Strike or Sliver implant operating in default sleep mode.
 
 **DGA activity detected:** Host `10.10.1.50` queried 4 algorithmically-generated domains with Shannon entropy scores between **3.807–4.122**. High-entropy subdomains indicate an active DGA-based C2 fallback channel cycling through a seed-based wordlist.
 
-**Known-bad infrastructure:** Three domains queried by `10.10.2.77` match threat intel entries associated with active C2 campaigns — all rated CRITICAL severity.
+**Known-bad infrastructure:** Three domains queried by `10.10.2.77` match threat intel entries associated with active C2 campaigns - all rated CRITICAL severity.
 
 **Tunnel exfiltration suspected:** A **3194-second TCP session** from `10.10.1.50` to the C2 IP on port 443 indicates a persistent HTTPS-tunneled channel, likely used for interactive access or staged data exfiltration.
 
@@ -215,10 +215,10 @@ python analysis/visualize_results.py
 
 ## Limitations
 
-- Synthetic dataset (n=358 connections) — directional, not statistically representative of production traffic volumes
+- Synthetic dataset (n=358 connections) - directional, not statistically representative of production traffic volumes
 - Beaconing detector uses connection duration std-dev as interval proxy; true precision requires Zeek `ts` field timestamps
-- No JA3/JA3S hash analysis — requires full Zeek SSL log integration
-- No lateral movement detection — requires SMB/RDP log sources
+- No JA3/JA3S hash analysis - requires full Zeek SSL log integration
+- No lateral movement detection - requires SMB/RDP log sources
 
 ---
 
@@ -238,8 +238,8 @@ python analysis/visualize_results.py
 - C2 Beaconing Analysis (inter-arrival timing, jitter profiling)
 - DGA Detection via Shannon Entropy
 - IOC Extraction and Threat Intel Correlation
-- Splunk SPL — 7 detection rules including MLTK (DBSCAN)
-- Python — end-to-end security automation pipeline
+- Splunk SPL - 7 detection rules including MLTK (DBSCAN)
+- Python - end-to-end security automation pipeline
 - Attack Timeline Reconstruction
 - Wireshark / Zeek network log analysis
 
